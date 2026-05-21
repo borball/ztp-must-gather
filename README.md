@@ -7,63 +7,81 @@ Custom OpenShift must-gather image for troubleshooting ZTP (Zero Touch Provision
 | Category | Resources |
 |---|---|
 | **Cluster** | ClusterVersion, Infrastructure, Nodes, ClusterOperators |
-| **RHACM/MCE** | MultiClusterHub, MultiClusterEngine, ManagedClusters, ClusterDeployments, AgentClusterInstalls, InfraEnvs, Agents, ClusterImageSets, AgentServiceConfig |
-| **Metal3** | BareMetalHosts, PreprovisioningImages, HostFirmwareSettings, Provisioning |
-| **GitOps** | ArgoCD instances, Applications, ApplicationSets, GitOpsClusters, Placements |
+| **RHACM/MCE** | MultiClusterHub, MultiClusterEngine, ManagedClusters, ClusterDeployments, AgentClusterInstalls, InfraEnvs, Agents, ClusterImageSets, AgentServiceConfig, Provisioning, ManagedClusterAddOns |
+| **Metal3/BMO** | BareMetalHosts, PreprovisioningImages, HostFirmwareSettings, FirmwareSchemas, BMCEventSubscriptions |
+| **GitOps/ArgoCD** | ArgoCD instances, Applications, ApplicationSets, GitOpsClusters, Placements, PlacementDecisions, ManagedClusterSets |
 | **ZTP Policies** | Policies, PolicyGenTemplates, ClusterGroupUpgrades (TALM), ConfigurationPolicies |
-| **Spoke Clusters** | Per-cluster namespace resources: ClusterDeployment, AgentClusterInstall, InfraEnv, Agents, BMH, NMStateConfigs, Policies |
-| **Namespaces** | open-cluster-management, multicluster-engine, openshift-machine-api, openshift-metal3, openshift-gitops, assisted-installer, ztp-install/common/group/site, each spoke cluster NS |
+| **Spoke Clusters** | Per-cluster: ClusterDeployment, AgentClusterInstall, InfraEnv, Agents, BMH, NMStateConfigs, KlusterletAddonConfigs, Policies |
+| **CRDs** | Relevant CRD definitions for all collected resource types |
 
-For each namespace: pods (with logs), configmaps, secrets, services, deployments, statefulsets, events, and more.
+For each namespace: pods (with current and previous logs), configmaps, secrets, services, deployments, statefulsets, daemonsets, replicasets, jobs, cronjobs, and events.
+
+### Namespaces collected
+
+- `open-cluster-management`
+- `open-cluster-management-hub`
+- `multicluster-engine`
+- `openshift-machine-api`
+- `openshift-metal3`
+- `openshift-gitops`
+- `assisted-installer`
+- `ztp-install`, `ztp-vdu`
+- Each spoke cluster namespace
 
 ## Build
 
 ```bash
-# Build the image
-make build
+make build IMAGE_REPO=quay.io/bzhai/ztp-must-gather
 
-# Or specify a custom registry
-make build IMAGE_REGISTRY=quay.io IMAGE_REPO=quay.io/myuser/ztp-must-gather
-
-# Push to registry
-make push
+make push IMAGE_REPO=quay.io/bzhai/ztp-must-gather
 ```
 
 ## Usage
 
 ```bash
-# Run must-gather using oc adm
-oc adm must-gather --image=quay.io/<user>/ztp-must-gather:latest
+# Collect all spoke clusters
+oc adm must-gather --image=quay.io/bzhai/ztp-must-gather:latest
 
-# Run with a specific output directory
-oc adm must-gather --image=quay.io/<user>/ztp-must-gather:latest --dest-dir=/tmp/ztp-must-gather
+# Save to a specific directory
+oc adm must-gather --image=quay.io/bzhai/ztp-must-gather:latest \
+  --dest-dir=/tmp/ztp-must-gather
 
-# Collect only specific spoke clusters (comma or space separated)
-oc adm must-gather --image=quay.io/<user>/ztp-must-gather:latest -- SPOKE_CLUSTERS=sno1,sno2 /usr/bin/gather
-
-# Collect a single spoke cluster
-oc adm must-gather --image=quay.io/<user>/ztp-must-gather:latest -- SPOKE_CLUSTERS=sno1 /usr/bin/gather
+# Collect only specific spoke clusters
+oc adm must-gather --image=quay.io/bzhai/ztp-must-gather:latest \
+  -- SPOKE_CLUSTERS=sno1,sno2 /usr/bin/gather
 ```
 
-By default, all spoke clusters (discovered from ManagedClusters) are collected. Set `SPOKE_CLUSTERS` to limit collection to specific clusters.
+By default, all spoke clusters (auto-discovered from ManagedClusters or ClusterDeployments) are collected. Set `SPOKE_CLUSTERS` to limit collection to specific clusters.
 
 ## Output structure
 
 ```
 must-gather/
 ├── cluster-scoped/          # ClusterVersion, Nodes, ClusterOperators
-├── acm-mce/                 # RHACM/MCE cluster-scoped resources
-├── metal3/                  # Metal3/BMO resources
-├── gitops/                  # ArgoCD, Applications, ApplicationSets
+├── acm-mce/                 # RHACM/MCE cluster-scoped CRs
+├── metal3/                  # Metal3/BMO CRs
+├── gitops/                  # ArgoCD, Applications, Placements
 ├── ztp-policies/            # Policies, TALM CGUs
-├── spoke-clusters/          # Per-spoke-cluster resources
+├── assisted-service/        # AgentServiceConfig
+├── spoke-clusters/          # Per-spoke-cluster CRs
 │   └── <cluster-name>/
-├── assisted-service/        # Assisted-service resources
 ├── crds/                    # Relevant CRD definitions
-└── namespaces/              # Per-namespace pod logs, events, manifests
+└── namespaces/              # Per-namespace resources
     ├── open-cluster-management/
+    ├── open-cluster-management-hub/
     ├── multicluster-engine/
-    ├── openshift-gitops/
     ├── openshift-machine-api/
+    ├── openshift-metal3/
+    ├── openshift-gitops/
     └── <spoke-cluster-ns>/
+        ├── pods.yaml
+        ├── pod-logs/
+        │   ├── <pod>_<container>.log
+        │   └── <pod>_<container>_previous.log
+        ├── configmaps.yaml
+        ├── secrets.yaml
+        ├── services.yaml
+        ├── deployments.yaml
+        ├── events.txt
+        └── all-resources.txt
 ```
