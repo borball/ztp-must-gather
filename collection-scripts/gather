@@ -1,14 +1,13 @@
 #!/bin/bash
 
-# ZTP Must-Gather - Collects manifests for troubleshooting spoke cluster deployment
-# Targets: RHACM/MCE, Metal3, GitOps, and spoke cluster namespaces
+# ZTP Must-Gather - Collects diagnostic data for troubleshooting spoke cluster deployment
+# Targets: RHACM/MCE, Hive, Metal3/Ironic, Assisted Service, GitOps, ZTP policies, spoke clusters
 
 set -o errexit
 set -o nounset
 set -o pipefail
 
 BASE_COLLECTION_PATH="${BASE_COLLECTION_PATH:-/must-gather}"
-# Comma or space-separated list of spoke cluster names to collect. If empty, all are collected.
 SPOKE_CLUSTERS="${SPOKE_CLUSTERS:-}"
 mkdir -p "${BASE_COLLECTION_PATH}"
 
@@ -16,7 +15,20 @@ log() {
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"
 }
 
-# Collect resources from a namespace, silently skip if namespace doesn't exist
+collect_resource() {
+    local resource="$1"
+    local out_file="$2"
+    local flags="${3:--A}"
+    oc get "${resource}" ${flags} -o yaml > "${out_file}" 2>/dev/null || true
+}
+
+collect_resource_wide() {
+    local resource="$1"
+    local out_file="$2"
+    local flags="${3:--A}"
+    oc get "${resource}" ${flags} -o wide > "${out_file}" 2>/dev/null || true
+}
+
 collect_ns_resources() {
     local ns="$1"
     local out_dir="${BASE_COLLECTION_PATH}/namespaces/${ns}"
@@ -27,183 +39,148 @@ collect_ns_resources() {
     fi
 
     log "Collecting resources from namespace: ${ns}"
-    mkdir -p "${out_dir}"
-
-    # Pods and their logs
-    oc get pods -n "${ns}" -o yaml > "${out_dir}/pods.yaml" 2>/dev/null || true
     mkdir -p "${out_dir}/pod-logs"
+
+    oc get pods -n "${ns}" -o yaml > "${out_dir}/pods.yaml" 2>/dev/null || true
+
     for pod in $(oc get pods -n "${ns}" -o jsonpath='{.items[*].metadata.name}' 2>/dev/null); do
         for container in $(oc get pod "${pod}" -n "${ns}" -o jsonpath='{.spec.containers[*].name}' 2>/dev/null); do
-            oc logs "${pod}" -n "${ns}" -c "${container}" --tail=1000 > "${out_dir}/pod-logs/${pod}_${container}.log" 2>/dev/null || true
-            oc logs "${pod}" -n "${ns}" -c "${container}" --tail=1000 --previous > "${out_dir}/pod-logs/${pod}_${container}_previous.log" 2>/dev/null || true
+            oc logs "${pod}" -n "${ns}" -c "${container}" --tail=5000 > "${out_dir}/pod-logs/${pod}_${container}.log" 2>/dev/null || true
+            oc logs "${pod}" -n "${ns}" -c "${container}" --tail=5000 --previous > "${out_dir}/pod-logs/${pod}_${container}_previous.log" 2>/dev/null || true
         done
     done
 
-    # Core resources
-    for resource in configmaps secrets services deployments statefulsets daemonsets replicasets jobs cronjobs; do
+    for resource in configmaps secrets services endpoints deployments statefulsets daemonsets replicasets jobs cronjobs routes; do
         oc get "${resource}" -n "${ns}" -o yaml > "${out_dir}/${resource}.yaml" 2>/dev/null || true
     done
 
-    # Events
     oc get events -n "${ns}" --sort-by='.lastTimestamp' > "${out_dir}/events.txt" 2>/dev/null || true
-
-    # All resources summary
     oc get all -n "${ns}" -o wide > "${out_dir}/all-resources.txt" 2>/dev/null || true
 }
 
-# Collect cluster-scoped resources
 collect_cluster_resources() {
     local out_dir="${BASE_COLLECTION_PATH}/cluster-scoped"
     mkdir -p "${out_dir}"
 
     log "Collecting cluster-scoped resources"
 
-    # Cluster version and infrastructure
     oc get clusterversion -o yaml > "${out_dir}/clusterversion.yaml" 2>/dev/null || true
     oc get infrastructure cluster -o yaml > "${out_dir}/infrastructure.yaml" 2>/dev/null || true
     oc get nodes -o yaml > "${out_dir}/nodes.yaml" 2>/dev/null || true
     oc get nodes -o wide > "${out_dir}/nodes.txt" 2>/dev/null || true
-
-    # Cluster operators
     oc get clusteroperators -o yaml > "${out_dir}/clusteroperators.yaml" 2>/dev/null || true
     oc get clusteroperators > "${out_dir}/clusteroperators.txt" 2>/dev/null || true
+    oc get proxy cluster -o yaml > "${out_dir}/proxy.yaml" 2>/dev/null || true
 }
 
-# Collect RHACM / MCE resources
 collect_acm_mce() {
     local out_dir="${BASE_COLLECTION_PATH}/acm-mce"
     mkdir -p "${out_dir}"
 
     log "Collecting RHACM/MCE resources"
 
-    # MultiClusterHub
-    oc get multiclusterhub --all-namespaces -o yaml > "${out_dir}/multiclusterhub.yaml" 2>/dev/null || true
-    # MultiClusterEngine
-    oc get multiclusterengine -o yaml > "${out_dir}/multiclusterengine.yaml" 2>/dev/null || true
+    collect_resource multiclusterhub "${out_dir}/multiclusterhub.yaml"
+    collect_resource multiclusterengine "${out_dir}/multiclusterengine.yaml" ""
+    collect_resource managedclusters "${out_dir}/managedclusters.yaml" ""
+    collect_resource_wide managedclusters "${out_dir}/managedclusters.txt" ""
+    collect_resource clusterdeployments "${out_dir}/clusterdeployments.yaml"
+    collect_resource agentclusterinstalls "${out_dir}/agentclusterinstalls.yaml"
+    collect_resource infraenvs "${out_dir}/infraenvs.yaml"
+    collect_resource agents "${out_dir}/agents.yaml"
+    collect_resource_wide agents "${out_dir}/agents.txt"
+    collect_resource clusterimagesets "${out_dir}/clusterimagesets.yaml" ""
+    collect_resource agentserviceconfig "${out_dir}/agentserviceconfig.yaml" ""
+    collect_resource provisioning "${out_dir}/provisioning.yaml" ""
+    collect_resource clustermanagementaddons "${out_dir}/clustermanagementaddons.yaml" ""
+    collect_resource managedclusteraddons "${out_dir}/managedclusteraddons.yaml"
 
-    # ManagedClusters
-    oc get managedclusters -o yaml > "${out_dir}/managedclusters.yaml" 2>/dev/null || true
-    oc get managedclusters -o wide > "${out_dir}/managedclusters.txt" 2>/dev/null || true
-
-    # ClusterDeployments
-    oc get clusterdeployments --all-namespaces -o yaml > "${out_dir}/clusterdeployments.yaml" 2>/dev/null || true
-
-    # AgentClusterInstalls
-    oc get agentclusterinstalls --all-namespaces -o yaml > "${out_dir}/agentclusterinstalls.yaml" 2>/dev/null || true
-
-    # InfraEnvs
-    oc get infraenvs --all-namespaces -o yaml > "${out_dir}/infraenvs.yaml" 2>/dev/null || true
-
-    # Agents
-    oc get agents --all-namespaces -o yaml > "${out_dir}/agents.yaml" 2>/dev/null || true
-    oc get agents --all-namespaces -o wide > "${out_dir}/agents.txt" 2>/dev/null || true
-
-    # BareMetalHosts
-    oc get baremetalhosts --all-namespaces -o yaml > "${out_dir}/baremetalhosts.yaml" 2>/dev/null || true
-    oc get baremetalhosts --all-namespaces -o wide > "${out_dir}/baremetalhosts.txt" 2>/dev/null || true
-
-    # ClusterImageSets
-    oc get clusterimagesets -o yaml > "${out_dir}/clusterimagesets.yaml" 2>/dev/null || true
-
-    # AgentServiceConfig
-    oc get agentserviceconfig -o yaml > "${out_dir}/agentserviceconfig.yaml" 2>/dev/null || true
-
-    # Provisioning
-    oc get provisioning -o yaml > "${out_dir}/provisioning.yaml" 2>/dev/null || true
-
-    # ClusterManagementAddOns
-    oc get clustermanagementaddons -o yaml > "${out_dir}/clustermanagementaddons.yaml" 2>/dev/null || true
-
-    # ManagedClusterAddOns (all namespaces)
-    oc get managedclusteraddons --all-namespaces -o yaml > "${out_dir}/managedclusteraddons.yaml" 2>/dev/null || true
-
-    # Collect ACM/MCE namespaces
     for ns in open-cluster-management open-cluster-management-hub multicluster-engine; do
         collect_ns_resources "${ns}"
     done
 }
 
-# Collect Metal3 / Baremetal operator resources
+collect_hive() {
+    local out_dir="${BASE_COLLECTION_PATH}/hive"
+    mkdir -p "${out_dir}"
+
+    log "Collecting Hive resources"
+
+    collect_resource clusterdeployments "${out_dir}/clusterdeployments.yaml"
+    collect_resource selectorsyncsets "${out_dir}/selectorsyncsets.yaml"
+    collect_resource syncsets "${out_dir}/syncsets.yaml"
+    collect_resource hiveconfigs "${out_dir}/hiveconfigs.yaml" ""
+
+    collect_ns_resources "hive"
+}
+
 collect_metal3() {
     local out_dir="${BASE_COLLECTION_PATH}/metal3"
     mkdir -p "${out_dir}"
 
     log "Collecting Metal3/Baremetal operator resources"
 
-    # Metal3 namespace
+    collect_resource baremetalhosts "${out_dir}/baremetalhosts.yaml"
+    collect_resource_wide baremetalhosts "${out_dir}/baremetalhosts.txt"
+    collect_resource preprovisioningimages "${out_dir}/preprovisioningimages.yaml"
+    collect_resource hostfirmwaresettings "${out_dir}/hostfirmwaresettings.yaml"
+    collect_resource hostfirmwarecomponents "${out_dir}/hostfirmwarecomponents.yaml"
+    collect_resource firmwareschemas "${out_dir}/firmwareschemas.yaml"
+    collect_resource bmceventsubscriptions "${out_dir}/bmceventsubscriptions.yaml"
+
     collect_ns_resources "openshift-machine-api"
 
-    # BMO resources
-    oc get baremetalhosts --all-namespaces -o yaml > "${out_dir}/baremetalhosts.yaml" 2>/dev/null || true
-    oc get preprovisioningimages --all-namespaces -o yaml > "${out_dir}/preprovisioningimages.yaml" 2>/dev/null || true
-    oc get hostfirmwaresettings --all-namespaces -o yaml > "${out_dir}/hostfirmwaresettings.yaml" 2>/dev/null || true
-    oc get firmwareschemas --all-namespaces -o yaml > "${out_dir}/firmwareschemas.yaml" 2>/dev/null || true
-    oc get bmceventsubscriptions --all-namespaces -o yaml > "${out_dir}/bmceventsubscriptions.yaml" 2>/dev/null || true
-
-    # Metal3 specific namespace
-    collect_ns_resources "openshift-metal3"
+    # Collect BMH pool namespaces (e.g., dell-xr8620t-pool)
+    local bmh_namespaces
+    bmh_namespaces=$(oc get baremetalhosts -A -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}' 2>/dev/null | sort -u || echo "")
+    for ns in ${bmh_namespaces}; do
+        [[ "${ns}" == "openshift-machine-api" ]] && continue
+        collect_ns_resources "${ns}"
+        oc get baremetalhosts -n "${ns}" -o yaml > "${BASE_COLLECTION_PATH}/namespaces/${ns}/baremetalhosts.yaml" 2>/dev/null || true
+        oc get secrets -n "${ns}" -o yaml > "${BASE_COLLECTION_PATH}/namespaces/${ns}/secrets.yaml" 2>/dev/null || true
+    done
 }
 
-# Collect GitOps / ArgoCD resources
 collect_gitops() {
     local out_dir="${BASE_COLLECTION_PATH}/gitops"
     mkdir -p "${out_dir}"
 
     log "Collecting GitOps/ArgoCD resources"
 
-    # GitOps namespace
+    collect_resource argocds "${out_dir}/argocds.yaml"
+    collect_resource applications.argoproj.io "${out_dir}/applications.yaml"
+    collect_resource_wide applications.argoproj.io "${out_dir}/applications.txt"
+    collect_resource applicationsets.argoproj.io "${out_dir}/applicationsets.yaml"
+    collect_resource gitopsclusters "${out_dir}/gitopsclusters.yaml"
+    collect_resource placements "${out_dir}/placements.yaml"
+    collect_resource placementrules "${out_dir}/placementrules.yaml"
+    collect_resource placementdecisions "${out_dir}/placementdecisions.yaml"
+    collect_resource managedclustersetbindings "${out_dir}/managedclustersetbindings.yaml"
+    collect_resource managedclustersets "${out_dir}/managedclustersets.yaml" ""
+
     collect_ns_resources "openshift-gitops"
-
-    # ArgoCD instances
-    oc get argocds --all-namespaces -o yaml > "${out_dir}/argocds.yaml" 2>/dev/null || true
-
-    # Applications
-    oc get applications.argoproj.io --all-namespaces -o yaml > "${out_dir}/applications.yaml" 2>/dev/null || true
-    oc get applications.argoproj.io --all-namespaces -o wide > "${out_dir}/applications.txt" 2>/dev/null || true
-
-    # ApplicationSets
-    oc get applicationsets.argoproj.io --all-namespaces -o yaml > "${out_dir}/applicationsets.yaml" 2>/dev/null || true
-
-    # GitOpsCluster
-    oc get gitopsclusters --all-namespaces -o yaml > "${out_dir}/gitopsclusters.yaml" 2>/dev/null || true
-
-    # Placements and PlacementRules
-    oc get placements --all-namespaces -o yaml > "${out_dir}/placements.yaml" 2>/dev/null || true
-    oc get placementrules --all-namespaces -o yaml > "${out_dir}/placementrules.yaml" 2>/dev/null || true
-    oc get placementdecisions --all-namespaces -o yaml > "${out_dir}/placementdecisions.yaml" 2>/dev/null || true
-
-    # ManagedClusterSetBindings
-    oc get managedclustersetbindings --all-namespaces -o yaml > "${out_dir}/managedclustersetbindings.yaml" 2>/dev/null || true
-    oc get managedclustersets -o yaml > "${out_dir}/managedclustersets.yaml" 2>/dev/null || true
 }
 
-# Collect ZTP policy resources
 collect_ztp_policies() {
     local out_dir="${BASE_COLLECTION_PATH}/ztp-policies"
     mkdir -p "${out_dir}"
 
     log "Collecting ZTP policy resources"
 
-    # Policies
-    oc get policies.policy.open-cluster-management.io --all-namespaces -o yaml > "${out_dir}/policies.yaml" 2>/dev/null || true
-    oc get policies.policy.open-cluster-management.io --all-namespaces > "${out_dir}/policies.txt" 2>/dev/null || true
+    collect_resource policies.policy.open-cluster-management.io "${out_dir}/policies.yaml"
+    oc get policies.policy.open-cluster-management.io -A > "${out_dir}/policies.txt" 2>/dev/null || true
+    collect_resource policygentemplates "${out_dir}/policygentemplates.yaml"
+    collect_resource clustergroupupgrades "${out_dir}/clustergroupupgrades.yaml"
+    oc get clustergroupupgrades -A > "${out_dir}/clustergroupupgrades.txt" 2>/dev/null || true
+    collect_resource configurationpolicies "${out_dir}/configurationpolicies.yaml"
 
-    # PolicyGenTemplates (if using PGT-based ZTP)
-    oc get policygentemplates --all-namespaces -o yaml > "${out_dir}/policygentemplates.yaml" 2>/dev/null || true
-
-    # ClusterGroupUpgrades (TALM)
-    oc get clustergroupupgrades --all-namespaces -o yaml > "${out_dir}/clustergroupupgrades.yaml" 2>/dev/null || true
-    oc get clustergroupupgrades --all-namespaces > "${out_dir}/clustergroupupgrades.txt" 2>/dev/null || true
-
-    # ConfigurationPolicies
-    oc get configurationpolicies --all-namespaces -o yaml > "${out_dir}/configurationpolicies.yaml" 2>/dev/null || true
-
-    # Namespace for ZTP policies
-    collect_ns_resources "ztp-install"
-    collect_ns_resources "ztp-vdu"
+    # Auto-discover all ztp-* namespaces
+    local ztp_namespaces
+    ztp_namespaces=$(oc get ns -o name 2>/dev/null | grep "/ztp-" | sed 's|namespace/||' || echo "")
+    for ns in ${ztp_namespaces}; do
+        collect_ns_resources "${ns}"
+    done
 }
 
-# Collect spoke cluster namespace resources
 collect_spoke_clusters() {
     local out_dir="${BASE_COLLECTION_PATH}/spoke-clusters"
     mkdir -p "${out_dir}"
@@ -213,31 +190,26 @@ collect_spoke_clusters() {
     local spoke_namespaces
 
     if [[ -n "${SPOKE_CLUSTERS}" ]]; then
-        # Use user-specified list (comma or space separated)
         spoke_namespaces="${SPOKE_CLUSTERS//,/ }"
         log "Using specified spoke clusters: ${spoke_namespaces}"
     else
-        # Auto-discover from ManagedClusters
         spoke_namespaces=$(oc get managedclusters -o jsonpath='{.items[*].metadata.name}' 2>/dev/null || echo "")
 
         if [[ -z "${spoke_namespaces}" ]]; then
             log "No ManagedClusters found, attempting to discover from ClusterDeployments"
-            spoke_namespaces=$(oc get clusterdeployments --all-namespaces -o jsonpath='{.items[*].metadata.namespace}' 2>/dev/null || echo "")
+            spoke_namespaces=$(oc get clusterdeployments -A -o jsonpath='{.items[*].metadata.namespace}' 2>/dev/null || echo "")
         fi
     fi
 
     for cluster_ns in ${spoke_namespaces}; do
-        # Skip local-cluster
         [[ "${cluster_ns}" == "local-cluster" ]] && continue
 
         log "Collecting spoke cluster: ${cluster_ns}"
         local cluster_dir="${out_dir}/${cluster_ns}"
         mkdir -p "${cluster_dir}"
 
-        # Namespace resources
         collect_ns_resources "${cluster_ns}"
 
-        # Cluster-specific CRs in the namespace
         oc get clusterdeployment -n "${cluster_ns}" -o yaml > "${cluster_dir}/clusterdeployment.yaml" 2>/dev/null || true
         oc get agentclusterinstall -n "${cluster_ns}" -o yaml > "${cluster_dir}/agentclusterinstall.yaml" 2>/dev/null || true
         oc get infraenv -n "${cluster_ns}" -o yaml > "${cluster_dir}/infraenv.yaml" 2>/dev/null || true
@@ -246,31 +218,23 @@ collect_spoke_clusters() {
         oc get nmstateconfigs -n "${cluster_ns}" -o yaml > "${cluster_dir}/nmstateconfigs.yaml" 2>/dev/null || true
         oc get klusterletaddonconfigs -n "${cluster_ns}" -o yaml > "${cluster_dir}/klusterletaddonconfigs.yaml" 2>/dev/null || true
         oc get managedcluster "${cluster_ns}" -o yaml > "${cluster_dir}/managedcluster.yaml" 2>/dev/null || true
-
-        # Cluster-specific policies
         oc get policies.policy.open-cluster-management.io -n "${cluster_ns}" -o yaml > "${cluster_dir}/policies.yaml" 2>/dev/null || true
     done
 }
 
-# Collect assisted-installer / assisted-service resources
 collect_assisted_service() {
     local out_dir="${BASE_COLLECTION_PATH}/assisted-service"
     mkdir -p "${out_dir}"
 
     log "Collecting assisted-service resources"
 
-    # Assisted-service namespace (MCE-based)
-    for ns in assisted-installer multicluster-engine; do
-        if oc get namespace "${ns}" &>/dev/null; then
-            collect_ns_resources "${ns}"
-        fi
-    done
+    collect_resource agentserviceconfig "${out_dir}/agentserviceconfig.yaml" ""
 
-    # AgentServiceConfig
-    oc get agentserviceconfig -o yaml > "${out_dir}/agentserviceconfig.yaml" 2>/dev/null || true
+    for ns in assisted-installer; do
+        collect_ns_resources "${ns}"
+    done
 }
 
-# Collect CRDs for reference
 collect_crds() {
     local out_dir="${BASE_COLLECTION_PATH}/crds"
     mkdir -p "${out_dir}"
@@ -283,6 +247,8 @@ collect_crds() {
         "policies.policy" "clustergroupupgrades" "applications.argoproj"
         "applicationsets" "argocds" "policygentemplates"
         "nmstateconfigs" "agentserviceconfig" "clusterimagesets"
+        "hostfirmwaresettings" "hostfirmwarecomponents" "firmwareschemas"
+        "preprovisioningimages" "bmceventsubscriptions"
     )
 
     for pattern in "${crd_patterns[@]}"; do
@@ -300,6 +266,7 @@ log "Output directory: ${BASE_COLLECTION_PATH}"
 
 collect_cluster_resources
 collect_acm_mce
+collect_hive
 collect_metal3
 collect_gitops
 collect_ztp_policies

@@ -6,27 +6,31 @@ Custom OpenShift must-gather image for troubleshooting ZTP (Zero Touch Provision
 
 | Category | Resources |
 |---|---|
-| **Cluster** | ClusterVersion, Infrastructure, Nodes, ClusterOperators |
+| **Cluster** | ClusterVersion, Infrastructure, Nodes, ClusterOperators, Proxy |
 | **RHACM/MCE** | MultiClusterHub, MultiClusterEngine, ManagedClusters, ClusterDeployments, AgentClusterInstalls, InfraEnvs, Agents, ClusterImageSets, AgentServiceConfig, Provisioning, ManagedClusterAddOns |
-| **Metal3/BMO** | BareMetalHosts, PreprovisioningImages, HostFirmwareSettings, FirmwareSchemas, BMCEventSubscriptions |
+| **Hive** | ClusterDeployments, SelectorSyncSets, SyncSets, HiveConfigs |
+| **Metal3/BMO** | BareMetalHosts, PreprovisioningImages, HostFirmwareSettings, HostFirmwareComponents, FirmwareSchemas, BMCEventSubscriptions |
 | **GitOps/ArgoCD** | ArgoCD instances, Applications, ApplicationSets, GitOpsClusters, Placements, PlacementDecisions, ManagedClusterSets |
 | **ZTP Policies** | Policies, PolicyGenTemplates, ClusterGroupUpgrades (TALM), ConfigurationPolicies |
 | **Spoke Clusters** | Per-cluster: ClusterDeployment, AgentClusterInstall, InfraEnv, Agents, BMH, NMStateConfigs, KlusterletAddonConfigs, Policies |
 | **CRDs** | Relevant CRD definitions for all collected resource types |
 
-For each namespace: pods (with current and previous logs), configmaps, secrets, services, deployments, statefulsets, daemonsets, replicasets, jobs, cronjobs, and events.
+For each namespace: pods (with current and previous logs, last 5000 lines), configmaps, secrets, services, endpoints, routes, deployments, statefulsets, daemonsets, replicasets, jobs, cronjobs, and events.
 
 ### Namespaces collected
 
-- `open-cluster-management`
-- `open-cluster-management-hub`
-- `multicluster-engine`
-- `openshift-machine-api`
-- `openshift-metal3`
-- `openshift-gitops`
-- `assisted-installer`
-- `ztp-install`, `ztp-vdu`
-- Each spoke cluster namespace
+| Namespace | Content |
+|---|---|
+| `open-cluster-management` | ACM operator and controllers |
+| `open-cluster-management-hub` | ACM hub controllers |
+| `multicluster-engine` | MCE operator and controllers |
+| `hive` | Hive controllers (ClusterSync, ClusterDeployment reconciliation) |
+| `openshift-machine-api` | Metal3, Ironic, BMO pods and logs |
+| `openshift-gitops` | ArgoCD server, application controller |
+| `assisted-installer` | Assisted service (discovery, installation) |
+| `ztp-*` | Auto-discovered ZTP namespaces (ztp-install, ztp-vdu, ztp-vdu2-*) |
+| BMH pool namespaces | Auto-discovered from BareMetalHost locations (e.g., dell-xr8620t-pool) |
+| Spoke cluster namespaces | Auto-discovered from ManagedClusters |
 
 ## Build
 
@@ -59,7 +63,8 @@ By default, all spoke clusters (auto-discovered from ManagedClusters or ClusterD
 must-gather/
 ├── cluster-scoped/          # ClusterVersion, Nodes, ClusterOperators
 ├── acm-mce/                 # RHACM/MCE cluster-scoped CRs
-├── metal3/                  # Metal3/BMO CRs
+├── hive/                    # Hive CRs
+├── metal3/                  # Metal3/BMO CRs (all namespaces)
 ├── gitops/                  # ArgoCD, Applications, Placements
 ├── ztp-policies/            # Policies, TALM CGUs
 ├── assisted-service/        # AgentServiceConfig
@@ -70,9 +75,14 @@ must-gather/
     ├── open-cluster-management/
     ├── open-cluster-management-hub/
     ├── multicluster-engine/
+    ├── hive/
     ├── openshift-machine-api/
-    ├── openshift-metal3/
     ├── openshift-gitops/
+    ├── assisted-installer/
+    ├── ztp-install/
+    ├── ztp-vdu/
+    ├── ztp-vdu2-*/
+    ├── <bmh-pool-ns>/       # e.g., dell-xr8620t-pool
     └── <spoke-cluster-ns>/
         ├── pods.yaml
         ├── pod-logs/
