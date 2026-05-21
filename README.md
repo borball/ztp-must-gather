@@ -7,15 +7,15 @@ Custom OpenShift must-gather image for troubleshooting ZTP (Zero Touch Provision
 | Category | Resources |
 |---|---|
 | **Cluster** | ClusterVersion, Infrastructure, Nodes, ClusterOperators, Proxy |
-| **RHACM/MCE** | MultiClusterHub, MultiClusterEngine, ManagedClusters, ClusterDeployments, AgentClusterInstalls, InfraEnvs, Agents, ClusterImageSets, AgentServiceConfig, Provisioning, ManagedClusterAddOns |
-| **Hive** | ClusterDeployments, SelectorSyncSets, SyncSets, HiveConfigs |
+| **RHACM/MCE** | MultiClusterHub, MultiClusterEngine, ManagedClusters, ClusterDeployments, AgentClusterInstalls, InfraEnvs, Agents, ClusterImageSets, AgentServiceConfig, Provisioning, ClusterManagementAddOns, ManagedClusterAddOns |
+| **Hive** | SelectorSyncSets, SyncSets, HiveConfigs |
 | **Metal3/BMO** | BareMetalHosts, PreprovisioningImages, HostFirmwareSettings, HostFirmwareComponents, FirmwareSchemas, BMCEventSubscriptions |
-| **GitOps/ArgoCD** | ArgoCD instances, Applications, ApplicationSets, GitOpsClusters, Placements, PlacementDecisions, ManagedClusterSets |
+| **GitOps/ArgoCD** | ArgoCD instances, Applications, ApplicationSets, GitOpsClusters, Placements, PlacementRules, PlacementDecisions, ManagedClusterSetBindings, ManagedClusterSets |
 | **ZTP Policies** | Policies, PolicyGenTemplates, ClusterGroupUpgrades (TALM), ConfigurationPolicies |
-| **Spoke Clusters** | Per-cluster: ClusterDeployment, AgentClusterInstall, InfraEnv, Agents, BMH, NMStateConfigs, KlusterletAddonConfigs, Policies |
+| **Spoke Clusters** | Per-cluster: ClusterDeployment, AgentClusterInstall, InfraEnv, Agents, BMH, NMStateConfigs, KlusterletAddonConfigs, ManagedCluster, Policies |
 | **CRDs** | Relevant CRD definitions for all collected resource types |
 
-For each namespace: pods (with current and previous logs, last 5000 lines), configmaps, secrets, services, endpoints, routes, deployments, statefulsets, daemonsets, replicasets, jobs, cronjobs, and events.
+For each namespace: pods (with current and previous logs, last 5000 lines, including init containers), configmaps, secrets, services, endpoints, routes, deployments, statefulsets, daemonsets, replicasets, jobs, cronjobs, and events.
 
 ### Namespaces collected
 
@@ -52,7 +52,7 @@ oc adm must-gather --image=quay.io/bzhai/ztp-must-gather:latest \
 
 # Collect only specific spoke clusters
 oc adm must-gather --image=quay.io/bzhai/ztp-must-gather:latest \
-  -- SPOKE_CLUSTERS=sno1,sno2 /usr/bin/gather
+  -- /bin/bash -c 'SPOKE_CLUSTERS=sno1,sno2 /usr/bin/gather'
 ```
 
 By default, all spoke clusters (auto-discovered from ManagedClusters or ClusterDeployments) are collected. Set `SPOKE_CLUSTERS` to limit collection to specific clusters.
@@ -70,6 +70,15 @@ must-gather/
 ├── assisted-service/        # AgentServiceConfig
 ├── spoke-clusters/          # Per-spoke-cluster CRs
 │   └── <cluster-name>/
+│       ├── clusterdeployment.yaml
+│       ├── agentclusterinstall.yaml
+│       ├── infraenv.yaml
+│       ├── agents.yaml
+│       ├── baremetalhosts.yaml
+│       ├── nmstateconfigs.yaml
+│       ├── klusterletaddonconfigs.yaml
+│       ├── managedcluster.yaml
+│       └── policies.yaml
 ├── crds/                    # Relevant CRD definitions
 └── namespaces/              # Per-namespace resources
     ├── open-cluster-management/
@@ -79,10 +88,8 @@ must-gather/
     ├── openshift-machine-api/
     ├── openshift-gitops/
     ├── assisted-installer/
-    ├── ztp-install/
-    ├── ztp-vdu/
-    ├── ztp-vdu2-*/
-    ├── <bmh-pool-ns>/       # e.g., dell-xr8620t-pool
+    ├── ztp-*/
+    ├── <bmh-pool-ns>/
     └── <spoke-cluster-ns>/
         ├── pods.yaml
         ├── pod-logs/
@@ -91,7 +98,14 @@ must-gather/
         ├── configmaps.yaml
         ├── secrets.yaml
         ├── services.yaml
+        ├── endpoints.yaml
         ├── deployments.yaml
+        ├── statefulsets.yaml
+        ├── daemonsets.yaml
+        ├── replicasets.yaml
+        ├── jobs.yaml
+        ├── cronjobs.yaml
+        ├── routes.yaml
         ├── events.txt
         └── all-resources.txt
 ```

@@ -6,4 +6,4 @@ COPY collection-scripts/ /usr/bin/
 # Ensure scripts are executable
 RUN chmod +x /usr/bin/gather
 
-ENTRYPOINT /usr/bin/gather
+ENTRYPOINT ["/usr/bin/gather"]

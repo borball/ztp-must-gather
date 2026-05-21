@@ -6,7 +6,7 @@ IMAGE ?= $(IMAGE_REPO):$(IMAGE_TAG)
 .PHONY: build push clean
 
 build:
-	podman build -f Containerfile -t $(IMAGE) .
+	podman build --no-cache -f Containerfile -t $(IMAGE) .
 
 push: build
 	podman push $(IMAGE)
