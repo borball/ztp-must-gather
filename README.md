@@ -52,10 +52,10 @@ oc adm must-gather --image=quay.io/bzhai/ztp-must-gather:latest \
 
 # Collect only specific spoke clusters
 oc adm must-gather --image=quay.io/bzhai/ztp-must-gather:latest \
-  -- /bin/bash -c 'SPOKE_CLUSTERS=sno1,sno2 /usr/bin/gather'
+  -- /usr/bin/gather --spoke-clusters=sno1,sno2
 ```
 
-By default, all spoke clusters (auto-discovered from ManagedClusters or ClusterDeployments) are collected. Set `SPOKE_CLUSTERS` to limit collection to specific clusters.
+By default, all spoke clusters (auto-discovered from ManagedClusters or ClusterDeployments) are collected. Use `--spoke-clusters` to limit collection to specific clusters (comma-separated).
 
 ## Output structure
 
