@@ -140,11 +140,15 @@ collect_metal3() {
 
     collect_ns_resources "openshift-machine-api"
 
-    # Collect BMH pool namespaces (e.g., dell-xr8620t-pool)
+    # Collect BMH pool namespaces (e.g., dell-xr8620t-pool), skip spoke cluster namespaces
+    # (spoke cluster BMHs are collected by collect_spoke_clusters)
     local bmh_namespaces
     bmh_namespaces=$(oc get baremetalhosts -A -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}' 2>/dev/null | sort -u || echo "")
+    local managed_clusters
+    managed_clusters=" $(oc get managedclusters -o jsonpath='{.items[*].metadata.name}' 2>/dev/null || echo "") "
     for ns in ${bmh_namespaces}; do
         [[ "${ns}" == "openshift-machine-api" ]] && continue
+        [[ "${managed_clusters}" == *" ${ns} "* ]] && continue
         collect_ns_resources "${ns}"
         oc get baremetalhosts -n "${ns}" -o yaml > "${BASE_COLLECTION_PATH}/namespaces/${ns}/baremetalhosts.yaml" 2>/dev/null || true
         oc get secrets -n "${ns}" -o yaml > "${BASE_COLLECTION_PATH}/namespaces/${ns}/secrets.yaml" 2>/dev/null || true
@@ -270,6 +274,7 @@ collect_crds() {
 # ---- Main ----
 log "Starting ZTP must-gather collection"
 log "Output directory: ${BASE_COLLECTION_PATH}"
+[[ -n "${SPOKE_CLUSTERS}" ]] && log "Spoke clusters filter: ${SPOKE_CLUSTERS}"
 
 collect_cluster_resources
 collect_acm_mce
