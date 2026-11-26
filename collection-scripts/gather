@@ -441,6 +441,46 @@ rf_opt_collection() {
     [[ -z "${link}" ]] || rf_collection "$1" "${link}" "$4" || true
 }
 
+# rf_entries <name> <path>: fetch up to RF_LOG_ENTRIES (default 200) of the most recent
+# log entries. BMCs differ: some return a full page with $top, some cap pages at 50 and
+# set Members@odata.nextLink (Dell), and some list oldest-first (HPE), where a plain
+# $top would return the *oldest* entries. Handles all three; best effort.
+rf_entries() {
+    local name="$1" path="$2" cap="${RF_LOG_ENTRIES:-200}"
+    local f="${RF_DIR}/${name}.json" got total first last next pages=0
+
+    rf_get "${name}" "${path}"'?$top='"${cap}" || rf_get "${name}" "${path}" || return 0
+
+    got=$(jq -r '.Members | length' "${f}" 2>/dev/null || echo 0)
+    total=$(jq -r '."Members@odata.count" // empty' "${f}" 2>/dev/null || true)
+    [[ "${total}" =~ ^[0-9]+$ ]] || total="${got}"
+    first=$(jq -r '.Members[0].Created // empty' "${f}" 2>/dev/null || true)
+    last=$(jq -r '.Members[-1].Created // empty' "${f}" 2>/dev/null || true)
+
+    # Oldest-first and more entries exist than we got: ask for the tail instead.
+    if (( total > got )) && [[ -n "${first}" && -n "${last}" && "${first}" < "${last}" ]]; then
+        if rf_get "${name}.tail" "${path}?\$skip=$(( total > cap ? total - cap : 0 ))&\$top=${cap}"; then
+            mv "${RF_DIR}/${name}.tail.json" "${f}"
+        fi
+        return 0
+    fi
+
+    # Otherwise (newest-first, or unordered): follow nextLink pages until we have enough.
+    next=$(jq -r '."Members@odata.nextLink" // empty' "${f}" 2>/dev/null | sed -E 's#^https?://[^/]+##' || true)
+    while [[ -n "${next}" ]] && (( got < cap && pages < 10 )); do
+        rf_get "${name}.page" "${next}" || break
+        jq -s '.[0].Members += .[1].Members
+               | .[0]."Members@odata.nextLink" = .[1]."Members@odata.nextLink"
+               | .[0]' "${f}" "${RF_DIR}/${name}.page.json" > "${f}.merged" 2>/dev/null || break
+        mv "${f}.merged" "${f}"
+        next=$(jq -r '."Members@odata.nextLink" // empty' "${f}" | sed -E 's#^https?://[^/]+##' || true)
+        got=$(jq -r '.Members | length' "${f}" 2>/dev/null || echo "${got}")
+        pages=$(( pages + 1 ))
+    done
+    rm -f "${RF_DIR}/${name}.page.json" "${f}.merged"
+    jq --argjson cap "${cap}" '.Members |= .[:$cap]' "${f}" > "${f}.cap" 2>/dev/null && mv "${f}.cap" "${f}" || rm -f "${f}.cap"
+}
+
 # rf_logservices <prefix> <path>: log services plus their most recent entries.
 rf_logservices() {
     local prefix="$1" path="$2" dir f base entries
@@ -451,11 +491,7 @@ rf_logservices() {
         base=$(basename "${f}" .json)
         [[ "${base}" =~ ^[0-9]+$ ]] || continue
         entries=$(rf_link "${f}" '.Entries."@odata.id"')
-        [[ -n "${entries}" ]] || continue
-        # Prefer a bounded query; some BMCs ignore or reject $top, so retry unbounded
-        # (still capped by --max-filesize).
-        rf_get "${prefix}-logservices/${base}-entries" "${entries}"'?$top=200' ||
-            rf_get "${prefix}-logservices/${base}-entries" "${entries}" || true
+        [[ -z "${entries}" ]] || rf_entries "${prefix}-logservices/${base}-entries" "${entries}"
     done
 }
 

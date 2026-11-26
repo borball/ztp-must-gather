@@ -94,7 +94,7 @@ For each BareMetalHost in the selected spoke namespaces, the script reads `spec.
 - If Basic auth is rejected (401/403), the script falls back to a Redfish session token and logs the session out afterwards.
 - VirtualMedia is taken from the Manager and/or the System, whichever advertises it; `<manager>/VirtualMedia` and `<system>/VirtualMedia` are tried only if neither does.
 - NICs are collected from both the System (`EthernetInterfaces`) and the Chassis (`NetworkAdapters`, `PCIeDevices`), since some BMCs expose them only in one place. Dell's OEM `DellNIC` is added when the system manufacturer is Dell.
-- `$top=200` is tried for log entries and retried without it if the BMC rejects it.
+- Log entries: the most recent 200 per log service (`RF_LOG_ENTRIES` to change). Handles BMCs that cap page size and return `nextLink` (Dell, newest-first), that list oldest-first (HPE, so the tail is requested with `$skip`), and that reject `$top` (retried without it).
 
 Anything a BMC doesn't implement is simply absent from the output. Collected per host under `spoke-clusters/<cluster>/redfish/<bmh>/`:
 
